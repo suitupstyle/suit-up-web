@@ -6,20 +6,19 @@ import { useRouter } from 'next/navigation'
 import { usePreOrderStore } from '@/app/stores/preOrderStore'
 import BackButton from '@/app/ui/back-button'
 import StepAlert from '@/app/ui/step-alert'
-import {
-	type MeasurementsTags,
-	type MeasurementData,
-} from '@/app/lib/definitions'
+import { type MeasurementData } from '@/app/lib/definitions'
 import { PreOrdersService } from '@/app/services/preOrders.service'
 import { useMutation } from '@tanstack/react-query'
 import _ from 'lodash'
-import { measurementsTagMap } from '@/app/lib/utils'
+import { measurementFields } from '@/app/lib/utils'
 import { getErrorMessage } from '@/app/lib/api/errorHandler'
 import { logger } from '@/app/lib/logger'
 
-const measurementsForm: Array<MeasurementsTags> = Object.keys(
-	measurementsTagMap
-) as Array<MeasurementsTags>
+const half = Math.ceil(measurementFields.length / 2)
+const measurementColumns = [
+	measurementFields.slice(0, half),
+	measurementFields.slice(half),
+]
 
 export default function Confirmation() {
 	const router = useRouter()
@@ -51,17 +50,22 @@ export default function Confirmation() {
 		measurementData as MeasurementData
 	)
 
+	// What the customer typed, per path, so a blank or invalid entry is shown
+	// as an error instead of silently becoming 0 cm.
+	const [inputs, setInputs] = useState<Record<string, string>>({})
+	const invalidPaths = Object.entries(inputs)
+		.filter(([, v]) => !(Number(v) > 0) || v.trim() === '')
+		.map(([path]) => path)
+
 	const handleMeasurementChange = (path: string, value: string) => {
-		logger.log('change data', { path, value })
-		setTempMeasurements((prev) => {
-			const cloned = _.cloneDeep(prev)
-			const parsedValue = parseFloat(value) || 0
-			return _.set(cloned, path, parsedValue)
-		})
-		logger.log('change result', tempMeasurements)
+		setInputs((prev) => ({ ...prev, [path]: value }))
+		const parsed = Number(value)
+		if (value.trim() === '' || !Number.isFinite(parsed) || parsed <= 0) return
+		setTempMeasurements((prev) => _.set(_.cloneDeep(prev), path, parsed))
 	}
 
 	const saveMeasurements = () => {
+		if (invalidPaths.length > 0) return
 		setMeasurements(tempMeasurements)
 		mutateMeasurements({
 			id,
@@ -73,6 +77,7 @@ export default function Confirmation() {
 			createdAt: null,
 			measurementData: tempMeasurements,
 		})
+		setInputs({})
 		setIsEditing(false)
 	}
 
@@ -150,6 +155,7 @@ export default function Confirmation() {
 									setTempMeasurements(
 										measurementData as MeasurementData
 									)
+									setInputs({})
 									setIsEditing(true)
 								}}
 								className="text-blue-600 hover:text-blue-800">
@@ -158,7 +164,8 @@ export default function Confirmation() {
 						) : (
 							<button
 								onClick={saveMeasurements}
-								className="text-green-600 hover:text-green-800 flex items-center">
+								disabled={invalidPaths.length > 0}
+								className="text-green-600 hover:text-green-800 disabled:text-gray-400 disabled:cursor-not-allowed flex items-center">
 								<CheckCircleIcon className="w-5 h-5 mr-1" />
 								Save
 							</button>
@@ -166,74 +173,35 @@ export default function Confirmation() {
 					</div>
 
 					<div className="grid grid-cols-1 md:grid-cols-2 gap-4">
-						{/* Group 1 */}
-						<div className="space-y-3">
-							{measurementsForm
-								.slice(
-									0,
-									Math.floor(measurementsForm.length / 2) + 1
-								)
-								.map((m, i) => (
+						{measurementColumns.map((column, c) => (
+							<div key={c} className="space-y-3">
+								{column.map(({ label, path }) => (
 									<MeasurementField
-										key={i}
-										label={m}
+										key={path}
+										label={label}
 										editing={isEditing}
-										value={
+										invalid={invalidPaths.includes(path)}
+										input={inputs[path]}
+										value={_.get(
 											isEditing
-												? _.get(
-														tempMeasurements,
-														measurementsTagMap[m],
-														0
-												  )
-												: _.get(
-														measurementData,
-														measurementsTagMap[m],
-														0
-												  )
-										}
+												? tempMeasurements
+												: measurementData,
+											path,
+											0
+										)}
 										onChange={(v) =>
-											handleMeasurementChange(
-												measurementsTagMap[m],
-												v
-											)
+											handleMeasurementChange(path, v)
 										}
 									/>
 								))}
-						</div>
-						{/* Group 2 */}
-						<div className="space-y-3">
-							{measurementsForm
-								.slice(
-									Math.floor(measurementsForm.length / 2) + 1
-								)
-								.map((m, i) => (
-									<MeasurementField
-										key={i}
-										label={m}
-										editing={isEditing}
-										value={
-											isEditing
-												? _.get(
-														tempMeasurements,
-														measurementsTagMap[m],
-														0
-												  )
-												: _.get(
-														measurementData,
-														measurementsTagMap[m],
-														0
-												  )
-										}
-										onChange={(v) =>
-											handleMeasurementChange(
-												measurementsTagMap[m],
-												v
-											)
-										}
-									/>
-								))}
-						</div>
+							</div>
+						))}
 					</div>
+					{isEditing && invalidPaths.length > 0 && (
+						<p className="mt-3 text-sm text-red-600">
+							Enter a measurement in cm greater than 0 before saving.
+						</p>
+					)}
 				</div>
 			</section>
 
@@ -265,11 +233,15 @@ export default function Confirmation() {
 function MeasurementField({
 	label,
 	value,
+	input,
+	invalid,
 	editing,
 	onChange,
 }: {
 	label: string
 	value: number
+	input?: string
+	invalid?: boolean
 	editing: boolean
 	onChange: (value: string) => void
 }) {
@@ -279,9 +251,11 @@ function MeasurementField({
 			{editing ? (
 				<input
 					type="number"
-					value={value}
+					value={input ?? value}
 					onChange={(e) => onChange(e.target.value)}
-					className="w-20 px-2 py-1 border rounded text-right"
+					min="1"
+					aria-invalid={invalid}
+					className={`w-20 px-2 py-1 border rounded text-right ${invalid ? 'border-red-500' : ''}`}
 					step="0.1"
 				/>
 			) : (

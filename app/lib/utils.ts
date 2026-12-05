@@ -60,6 +60,18 @@ export const measurementsTagMap = {
   'waist Coat Back Length': 'front_params.new_jacket_length',
 }
 
+/**
+ * One editable field per 3DLOOK value. Several factory measurements read the
+ * same value (left and right sleeve, both seats, back and waistcoat length),
+ * so editing one of them changes all of them: show them as one field.
+ */
+export const measurementFields: Array<{ label: string; path: string }> = Object.entries(
+  Object.entries(measurementsTagMap).reduce<Record<string, string[]>>((acc, [label, path]) => {
+    ;(acc[path] ??= []).push(label)
+    return acc
+  }, {})
+).map(([path, labels]) => ({ path, label: labels.join(' / ') }))
+
 export function validateUUID(value: unknown): UUID {
   return UUIDSchema.parse(value);
 }

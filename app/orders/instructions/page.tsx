@@ -4,6 +4,7 @@ import { type PreOrderFormData } from '@/app/lib/definitions'
 import { PreOrderSchema } from '@/app/lib/schemas'
 import { getErrorMessage, getValidationErrors } from '@/app/lib/api/errorHandler'
 import { logger } from '@/app/lib/logger'
+import { normalisePhoto, PhotoError } from '@/app/lib/photo'
 import { PreOrdersService } from '@/app/services/preOrders.service'
 import { usePreOrderStore } from '@/app/stores/preOrderStore'
 import BackButton from '@/app/ui/back-button'
@@ -19,9 +20,15 @@ import clsx from 'clsx'
 import { useRouter } from 'next/navigation'
 import { useEffect, useState } from 'react'
 import { useForm } from 'react-hook-form'
-import z from 'zod'
 
-const IMAGE_FILE_ERROR = 'Use a JPEG, PNG, or WebP under 2 MB.'
+const PHOTO_TIPS = [
+	'Wear tight-fitting clothes (or underwear). Loose clothes make every measurement too big.',
+	'Take off shoes, belts and anything in your pockets. Tie up long hair.',
+	'Front photo: face the camera, feet apart, arms away from your body in an "A" shape.',
+	'Side photo: turn to your left, feet and legs together, arms by your sides.',
+	'Ask a friend to hold the phone upright at waist height, 2 to 3 metres away, with your whole body from head to feet in the frame.',
+	'Use a plain background and good light.',
+]
 
 export default function Instructions() {
 	const [error, setError] = useState<string | null>(null)
@@ -80,39 +87,25 @@ export default function Instructions() {
 				issue.field === field || issue.field.endsWith(`.${field}`)
 		)
 
-	const handleImageUpload = (
+	const handleImageUpload = async (
 		e: React.ChangeEvent<HTMLInputElement>,
 		type: 'front' | 'side'
 	) => {
 		const file = e.target.files?.[0]
+		e.target.value = ''
 		if (!file) return
+		setError(null)
 
 		try {
-			const validated = z
-				.object({
-					type: z.string().regex(/^image\/(jpeg|png|webp)/),
-					size: z.number().max(2 * 1024 * 1024),
-				})
-				.parse({
-					type: file.type,
-					size: file.size,
-				})
-
-			const reader = new FileReader()
-			reader.onload = (event) => {
-				const result = event.target?.result as string
-				if (!z.string().includes('base64').safeParse(result).success) {
-					throw new Error('Invalid Base64 encoding')
-				}
-				type === 'front' ? setFrontImage(result) : setSideImage(result)
-			}
-			reader.readAsDataURL(file)
+			const dataUrl = await normalisePhoto(file)
+			type === 'front' ? setFrontImage(dataUrl) : setSideImage(dataUrl)
 		} catch (err) {
-			if (err instanceof z.ZodError) {
-				setError(IMAGE_FILE_ERROR)
-			} else {
-				setError((err as Error).message)
-			}
+			logger.error('Photo processing error:', err as Error)
+			setError(
+				err instanceof PhotoError
+					? err.message
+					: 'Could not process this photo. Please try again.'
+			)
 		}
 	}
 
@@ -153,11 +146,15 @@ export default function Instructions() {
 			<BackButton />
 			<header>
 				<h1 className="font-bold text-2xl mb-5">Instructions</h1>
-				<p className="font-normal text-sm">
-					Upload a clear, full-body photo of you standing straight,
-					Make sure that your feet/shoes and hands are visible, so our
-					AI can determine your perfect fit.
+				<p className="font-normal text-sm mb-3">
+					Upload one front and one side photo. How you take them
+					matters more than anything else for the fit:
 				</p>
+				<ul className="text-left text-sm list-disc pl-5 space-y-1 max-w-2xl mx-auto">
+					{PHOTO_TIPS.map((tip) => (
+						<li key={tip}>{tip}</li>
+					))}
+				</ul>
 			</header>
 
 			<section className="w-full max-w-4xl mx-auto p-4">
@@ -181,7 +178,7 @@ export default function Instructions() {
 							<div className="text-center p-4">
 								<PhotoIcon className="w-12 h-12 mx-auto text-gray-400" />
 								<p className="mt-2 text-sm text-gray-600">
-									Tap to upload front picture
+									Tap to add front photo (facing camera, A-pose)
 								</p>
 							</div>
 						)}
@@ -206,7 +203,7 @@ export default function Instructions() {
 							<div className="text-center p-4">
 								<PhotoIcon className="w-12 h-12 mx-auto text-gray-400" />
 								<p className="mt-2 text-sm text-gray-600">
-									Tap to upload side picture
+									Tap to add side photo (turned left, feet together)
 								</p>
 							</div>
 						)}
@@ -255,8 +252,9 @@ export default function Instructions() {
 										hasServerFieldError('height'),
 								}
 							)}
-							step="0.1"
-							min="0"
+							step="1"
+							min="150"
+							max="220"
 						/>
 					</div>
 
